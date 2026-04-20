@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Olivetti Workspace Auditor v2</title>
+    <style>
+        body, html { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #000; font-family: 'Inter', -apple-system, sans-serif; color: white; }
+        
+        video, canvas#capture { position: fixed; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+        canvas#capture { z-index: 2; display: none; }
+
+        /* HUD DI SCANSIONE A TUTTO SCHERMO */
+        #mirino {
+            position: absolute; top: 35%; left: 50%; transform: translate(-50%, -50%);
+            width: 280px; height: 180px; border: 0.5px solid rgba(255,255,255,0.15); border-radius: 4px;
+            z-index: 5; box-shadow: 0 0 0 3000px rgba(0,0,0,0.4); /* Oscura leggermente i bordi per focus */
+        }
+        #scan-line {
+            position: fixed; width: 100%; height: 2px; background: rgba(255,255,255,0.6);
+            top: 0; left: 0; display: none; animation: scanFull 2.5s linear infinite; z-index: 6;
+        }
+
+        /* PALLINI DI ANALISI (MARKER) */
+        .marker { position: absolute; z-index: 100; display: none; }
+        .dot { 
+            width: 14px; height: 14px; background: white; border-radius: 50%; 
+            cursor: pointer; box-shadow: 0 0 20px rgba(255,255,255,0.6);
+        }
+        .line-connector { 
+            position: absolute; height: 1px; background: rgba(255,255,255,0.6); 
+            width: 45px; top: 7px; left: 14px; transform-origin: left; display: none;
+        }
+        .info-card { 
+            position: absolute; background: rgba(10,10,10,0.96); border: 0.5px solid rgba(255,255,255,0.3);
+            padding: 12px; width: 190px; font-size: 10px; line-height: 1.5;
+            top: -20px; left: 60px; display: none; backdrop-filter: blur(15px);
+        }
+
+        /* PANNELLO TECNICO */
+        .glass-panel {
+            position: absolute; bottom: 0; left: 0; right: 0; height: 40%;
+            background: rgba(20, 20, 20, 0.45); backdrop-filter: blur(25px); -webkit-backdrop-filter: blur(25px);
+            border-top: 1px solid rgba(255,255,255,0.1); border-radius: 35px 35px 0 0;
+            z-index: 10; padding: 25px; text-align: left;
+        }
+
+        .header-ui { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        .title-ui { font-size: 10px; font-weight: 800; letter-spacing: 3px; text-transform: uppercase; color: rgba(255,255,255,0.6); }
+
+        .gauge-area { display: flex; align-items: center; gap: 20px; margin-bottom: 20px; }
+        .gauge-box { position: relative; width: 100px; height: 50px; overflow: hidden; }
+        .gauge-bg { width: 100px; height: 100px; border-radius: 50%; background: conic-gradient(from -90deg, #ff453a 0%, #ffd60a 25%, #32d74b 50%, #1c1c1e 50%); mask: radial-gradient(circle, transparent 58%, black 59%); -webkit-mask: radial-gradient(circle, transparent 58%, black 59%); }
+        .needle { position: absolute; bottom: 0; left: 50%; width: 1.5px; height: 45px; background: white; transform-origin: bottom center; transform: rotate(-90deg); transition: transform 2.5s cubic-bezier(0.19, 1, 0.22, 1); }
+
+        .stat-row { margin-bottom: 12px; }
+        .stat-info { display: flex; justify-content: space-between; font-size: 9px; text-transform: uppercase; margin-bottom: 4px; letter-spacing: 1px; }
+        .bar-container { width: 100%; height: 2px; background: rgba(255,255,255,0.1); }
+        .bar-fill { height: 100%; width: 0%; transition: width 2s ease-out; }
+
+        .btn-main { width: 100%; padding: 16px; border: 1px solid white; background: none; color: white; font-size: 11px; font-weight: 700; letter-spacing: 2px; cursor: pointer; text-transform: uppercase; margin-top: 10px; border-radius: 8px; }
+        #btn-reset { display: none; background: white; color: black; }
+
+        @keyframes scanFull { from { top: 0; } to { top: 100%; } }
+    </style>
+</head>
+<body>
+    <video id="v" autoplay playsinline muted></video>
+    <canvas id="capture"></canvas>
+    <canvas id="analyzer" style="display:none;"></canvas>
+
+    <div id="mirino"></div>
+    <div id="scan-line"></div>
+
+    <div id="m-light" class="marker">
+        <div class="dot" onclick="toggleMarker('m-light')"></div>
+        <div class="line-connector"></div>
+        <div class="info-card"><b>DIGNITÀ LUMINOSA CRITICA</b><br>Rilevata carenza di spettro naturale. Olivetti considerava la luce solare la prima forma di rispetto per il lavoratore.</div>
+    </div>
+
+    <div id="m-bio" class="marker">
+        <div class="dot" onclick="toggleMarker('m-bio')"></div>
+        <div class="line-connector"></div>
+        <div class="info-card"><b>ASSENZA DI BIOFILIA</b><br>Analisi cromatica fallita. Mancanza di elementi organici necessari per l'equilibrio psicofisico nello spazio di lavoro.</div>
+    </div>
+
+    <div id="m-chaos" class="marker">
+        <div class="dot" onclick="toggleMarker('m-chaos')"></div>
+        <div class="line-connector"></div>
+        <div class="info-card"><b>DISORDINE COGNITIVO</b><br>Eccessiva densità di micro-oggetti rilevata. La pulizia formale del Modello Olivetti è compromessa da inquinamento visivo.</div>
+    </div>
+
+    <div class="glass-panel">
+        <div class="header-ui">
+            <div class="title-ui">Olivetti Analysis System</div>
+            <div id="punteggio-testo" style="font-size: 10px; font-weight: 900;">00% IDONEITÀ</div>
+        </div>
+        
+        <div class="gauge-area">
+            <div class="gauge-box">
+                <div class="gauge-bg"></div>
+                <div id="needle" class="needle"></div>
+            </div>
+            <div id="status-desc" style="font-size: 10px; opacity: 0.7; max-width: 180px;">Analisi ambientale completa basata su parametri peritali Olivettiani.</div>
+        </div>
+
+        <div class="stat-row">
+            <div class="stat-info"><span>Luce e Trasparenza</span><span id="v1">0%</span></div>
+            <div class="bar-container"><div id="b1" class="bar-fill" style="background:white;"></div></div>
+        </div>
+        <div class="stat-row">
+            <div class="stat-info"><span>Elementi Organici</span><span id="v2">0%</span></div>
+            <div class="bar-container"><div id="b2" class="bar-fill" style="background:white;"></div></div>
+        </div>
+        <div class="stat-row">
+            <div class="stat-info"><span>Armonia Visiva</span><span id="v3">0%</span></div>
+            <div class="bar-container"><div id="b3" class="bar-fill" style="background:white;"></div></div>
+        </div>
+
+        <button id="btn-scan" class="btn-main" onclick="startDeepScan()">Avvia Scansione</button>
+        <button id="btn-reset" class="btn-main" onclick="resetAll()">Nuova Analisi</button>
+    </div>
+
+    <script>
+        const v = document.getElementById('v');
+        const cap = document.getElementById('capture');
+        const anz = document.getElementById('analyzer');
+        const ctxAnz = anz.getContext('2d', { willReadFrequently: true });
+
+        async function init() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } } 
+                });
+                v.srcObject = stream;
+            } catch (err) {
+                console.error("Errore fotocamera: ", err);
+            }
+        }
+
+        function startDeepScan() {
+            document.getElementById('scan-line').style.display = 'block';
+            document.getElementById('btn-scan').innerText = "CALCOLO PARAMETRI...";
+            
+            setTimeout(() => {
+                // Analisi su campionamento a tutto schermo
+                const w = 150, h = 150; 
+                anz.width = w; anz.height = h;
+                ctxAnz.drawImage(v, 0, 0, w, h);
+                const pix = ctxAnz.getImageData(0, 0, w, h).data;
+
+                let br = 0, gr = 0, edge = 0;
+                for(let i=0; i<pix.length; i+=4) {
+                    let r = pix[i], g = pix[i+1], b = pix[i+2];
+                    let avg = (r + g + b) / 3;
+                    br += avg;
+                    // Logica colore: se il verde predomina su rosso e blu
+                    if(g > r + 8 && g > b + 8) gr++; 
+                    // Logica bordi: differenza con pixel precedente
+                    if(i > 4 && Math.abs(avg - ((pix[i-4]+pix[i-3]+pix[i-2])/3)) > 40) edge++;
+                }
+
+                const sLuce = Math.min((br/pix.length)*1.5, 100);
+                const sBio = Math.min((gr/(pix.length/4))*600, 100); // Sensibilità bio aumentata
+                const sOrd = Math.max(100 - (edge/40), 0);
+                const finale = Math.round((sLuce + sBio + sOrd) / 3);
+
+                // Freeze e visualizzazione
+                cap.width = v.videoWidth; cap.height = v.videoHeight;
+                cap.getContext('2d').drawImage(v, 0, 0);
+                cap.style.display = 'block'; v.pause();
+                document.getElementById('scan-line').style.display = 'none';
+
+                // Update UI
+                document.getElementById('needle').style.transform = `rotate(${-90 + (finale * 1.8)}deg)`;
+                updateBar('b1', 'v1', sLuce);
+                updateBar('b2', 'v2', sBio);
+                updateBar('b3', 'v3', sOrd);
+                document.getElementById('punteggio-testo').innerText = `${finale}% IDONEITÀ`;
+                document.getElementById('status-desc').innerText = finale > 60 ? "Spazio conforme ai criteri di benessere sociale." : "Rilevate criticità strutturali rispetto ai parametri umani.";
+
+                // Logica Pallini dinamica su schermo intero
+                if(sLuce < 40) showMarker('m-light', 25, 20);
+                if(sBio < 25) showMarker('m-bio', 60, 75);
+                if(sOrd < 50) showMarker('m-chaos', 30, 65);
+
+                document.getElementById('btn-scan').style.display = 'none';
+                document.getElementById('btn-reset').style.display = 'block';
+            }, 2500);
+        }
+
+        function updateBar(barId, txtId, val) {
+            document.getElementById(barId).style.width = val + "%";
+            document.getElementById(txtId).innerText = Math.round(val) + "%";
+        }
+
+        function showMarker(id, top, left) {
+            const m = document.getElementById(id);
+            m.style.top = top + "%"; m.style.left = left + "%";
+            m.style.display = 'block';
+        }
+
+        function toggleMarker(id) {
+            const m = document.getElementById(id);
+            const card = m.querySelector('.info-card');
+            const line = m.querySelector('.line-connector');
+            const open = card.style.display === 'block';
+            card.style.display = open ? 'none' : 'block';
+            line.style.display = open ? 'none' : 'block';
+        }
+
+        function resetAll() {
+            cap.style.display = 'none'; v.play();
+            document.getElementById('needle').style.transform = `rotate(-90deg)`;
+            document.querySelectorAll('.bar-fill').forEach(b => b.style.width = '0%');
+            document.querySelectorAll('.marker').forEach(m => {
+                m.style.display = 'none';
+                m.querySelector('.info-card').style.display = 'none';
+                m.querySelector('.line-connector').style.display = 'none';
+            });
+            document.getElementById('btn-scan').style.display = 'block';
+            document.getElementById('btn-scan').innerText = "Avvia Scansione";
+            document.getElementById('btn-reset').style.display = 'none';
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
